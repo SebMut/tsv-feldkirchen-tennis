@@ -843,41 +843,51 @@ async function refreshWinterBtvHealth() {
     node.textContent = 'Winter 2026/2027: Erwartet werden drei Mannschaften. Bitte Saisonverwaltung prüfen.';
     return;
   }
-  const [runs, fixtures, players] = await Promise.all([
+  const [runs, lastVerified, fixtures, players] = await Promise.all([
     supabase.from('btv_import_runs')
       .select('status,started_at,completed_at,source_fixture_count,conflicts_count,error_message')
       .eq('season_code', 'winter-2026-2027').order('started_at', {ascending:false}).limit(1),
+    supabase.from('btv_import_runs')
+      .select('completed_at,started_at,status')
+      .eq('season_code','winter-2026-2027').eq('status','success')
+      .order('completed_at',{ascending:false}).limit(1),
     supabase.from('matches')
       .select('id,team_season_id,venue_address,venue_name,external_url,is_home')
       .in('team_season_id', teamIds),
     supabase.from('team_players')
       .select('team_season_id,public_visible').in('team_season_id', teamIds),
   ]);
-  if (runs.error || fixtures.error || players.error) {
+  if (runs.error || lastVerified.error || fixtures.error || players.error) {
     node.textContent = 'BTV-Prüfung nicht möglich: ' +
-      [runs.error?.message,fixtures.error?.message,players.error?.message].filter(Boolean).join(' · ');
+      [runs.error?.message,lastVerified.error?.message,fixtures.error?.message,players.error?.message].filter(Boolean).join(' · ');
     return;
   }
   const latest = runs.data?.[0];
+  const lastSuccess = lastVerified.data?.[0];
   const games = fixtures.data || [];
   const entries = players.data || [];
   const missing = games.filter(game => !String(game.venue_address || '').trim()).length;
   const invalidLinks = games.filter(game =>
     !/^https:\/\/www\.btv\.de\/de\/spielbetrieb\/tabelle-spielplan\.html\?groupid=\d+$/.test(game.external_url || '')).length;
-  const updated = latest?.completed_at || latest?.started_at;
+  const updated = lastSuccess?.completed_at || lastSuccess?.started_at;
+  // A blocked attempt is not a successful source verification.
   const age = updated ? (Date.now() - Date.parse(updated)) / 3600000 : Infinity;
   const fresh = latest?.status === 'success' && latest?.source_fixture_count === 15 &&
     latest?.conflicts_count === 0 && age <= 8;
   const broken = games.length !== 15 || missing > 0 || invalidLinks > 0 || latest?.status !== 'success' || age > 24;
-  const last = updated ? formatDateTime(updated) : 'Noch kein Import protokolliert';
+  const last = updated ? formatDateTime(updated) : 'Noch kein erfolgreicher BTV-Abgleich';
+  const lastAttempt = latest?.started_at ? formatDateTime(latest.started_at) : 'Noch kein Versuch';
+  const blocked = latest?.status === 'blocked';
   const hidden = entries.filter(entry => !entry.public_visible).length;
   node.innerHTML = `<div class="card stack">
     <strong>${broken ? '⚠ BTV-Abgleich: Handlungsbedarf' : fresh ? '✓ BTV-Abgleich aktuell' : '⚠ BTV-Abgleich prüfen'}</strong>
-    <p>Letzter Datenbank-Abgleich: <strong>${escapeHtml(last)}</strong> · ${Number.isFinite(age) ? Math.round(age) + ' Stunden alt' : 'unbekannt'}</p>
+    <p>Letzter erfolgreicher BTV-Abgleich: <strong>${escapeHtml(last)}</strong> · ${Number.isFinite(age) ? Math.round(age) + ' Stunden alt' : 'unbekannt'}</p>
+    <p>Letzter Abrufversuch: <strong>${escapeHtml(lastAttempt)}</strong> · ${blocked ? 'BTV-Quelle blockiert' : escapeHtml(latest?.status || 'ohne Ergebnis')}</p>
     <p>Winter 2026/27: <strong>${games.length}/15 Begegnungen</strong> · <strong>${missing} fehlende Routenadressen</strong> · <strong>${invalidLinks} ungültige Spielplanlinks</strong></p>
     <p>Kader: <strong>${entries.length} Zuordnungen</strong> · <strong>${hidden} nicht öffentlich sichtbar</strong>. Sichtbarkeit ist eine Freigabeentscheidung, kein Importfehler.</p>
     <p class="muted">${age > 8 ? 'Der letzte BTV-Abgleich liegt über dem geplanten Sechs-Stunden-Rhythmus. Bitte GitHub Actions und den Importjob prüfen.' : 'BTV-Importprotokoll aktuell.'}
     Ein Eintrag hier bestätigt nicht automatisch die korrekte Halleneinfahrt; diese wird getrennt verifiziert.</p>
+    ${blocked ? `<p role="alert" class="btv-source-blocked">BTV hat den automatischen PDF-Abruf mit HTTP 403/429 abgewiesen. Die gespeicherten Spieltermine, Ergebnisse und Liveticker bleiben unverändert. ${latest?.error_message ? escapeHtml(latest.error_message) : ''}</p>` : ''}
     ${latest?.status === 'failed' && latest.error_message ? `<p role="alert">Importfehler: ${escapeHtml(latest.error_message)}</p>` : ''}
   </div>`;
 }
