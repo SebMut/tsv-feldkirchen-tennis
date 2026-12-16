@@ -72,7 +72,7 @@ async function renderBtvScheduleStatus() {
     supabase.from('btv_import_runs').select('started_at,completed_at,status,season_year,source_fixture_count,existing_count,inserted_count,rescheduled_count,news_count,conflicts_count,error_message')
       .order('started_at', { ascending: false }).limit(8),
     supabase.from('btv_import_runs')
-      .select('completed_at,started_at,source_fixture_count').eq('status','success')
+      .select('completed_at,started_at,source_fixture_count').eq('season_code','winter-2026-2027').eq('status','success')
       .order('completed_at',{ascending:false}).limit(1),
     supabase.from('btv_schedule_changes').select('detected_at,status,reason,old_starts_at,new_starts_at,match_id')
       .order('detected_at', { ascending: false }).limit(30),
