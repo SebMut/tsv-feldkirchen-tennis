@@ -4,7 +4,7 @@
 // Safe by default: --apply plus BTV_IMPORT_ENABLED=true and server-only key
 // required for *any* DB access. Never retries or bypasses BTV rate limits.
 import { getClubSchedule, normalizedName, resolveLeagueSeason } from './btv-schedule.mjs';
-import { getWinterSchedule, WINTER_CODE, WINTER_YEAR } from './btv-winter-schedule.mjs';
+import { getWinterSchedule, WINTER_CODE, WINTER_YEAR, winterGroupUrl, BtvSourceUnavailableError } from './btv-winter-schedule.mjs';
 
 const apply = process.argv.includes('--apply');
 const requestedSeason = process.env.BTV_SEASON_CODE || '';
@@ -29,7 +29,36 @@ if (!isWinter) {
     throw new Error('BTV season ID for ' + seasonCode + ' is not configured (Admin → Saisonverwaltung). No import.');
   }
 }
-const schedule = isWinter ? await getWinterSchedule() : await getClubSchedule(year, leagueSeasonId);
+// Source denial is an auditable 'blocked' run, never an empty/changed fixture
+// list. Do not retry, switch network identity, or touch matches/snapshots/news.
+let schedule;
+try {
+  schedule = isWinter ? await getWinterSchedule() : await getClubSchedule(year, leagueSeasonId);
+} catch(error) {
+  if(!(error instanceof BtvSourceUnavailableError) || !isWinter) throw error;
+  const detail = `BTV HTTP ${error.status} for group ${error.group}; source unavailable, no retry; fixture data unchanged`;
+  if(apply) {
+    const key=process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if(!key)throw new Error('BTV source blocked; cannot record status without BTV_SUPABASE_SECRET_KEY');
+    const {createClient}=await import('@supabase/supabase-js');
+    const db=createClient('https://eaurnufdochjapfzqwvm.supabase.co',key,{
+      auth:{persistSession:false,autoRefreshToken:false},
+      global:{headers:{'X-Client-Info':'tsv-btv-6h-sync'}},
+    });
+    const recordedAt=new Date().toISOString();
+    const {error:logError}=await db.from('btv_import_runs').insert({
+      season_year:year,season_code:seasonCode,status:'blocked',
+      started_at:recordedAt,completed_at:recordedAt,
+      source_url:winterGroupUrl(error.group),error_message:detail,
+      source_fixture_count:0,
+    });
+    if(logError)throw new Error('BTV source unavailable and audit log failed: '+logError.message);
+  }
+  console.warn('BTV SOURCE BLOCKED:',detail);
+  // 75 signals upstream unavailability to the workflow: the GitHub job
+  // remains a warning, but this is NOT a successful fixture verification.
+  process.exit(75);
+}
 const counts = new Map();
 for (const fixture of schedule.fixtures) counts.set(fixture.slug, (counts.get(fixture.slug) || 0) + 1);
 console.log(`BTV ${seasonCode} / TSV 01012: ${schedule.fixtures.length} fixtures, ${counts.size} teams, ${isWinter ? 3 : schedule.pages} PDF pages.`);
