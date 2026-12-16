@@ -68,24 +68,31 @@ async function renderBtvScheduleStatus() {
   const status = el<HTMLElement>('btv-sync-status');
   const changes = el<HTMLElement>('btv-sync-changes');
   if (!status || !changes) return;
-  const [{ data: runs, error: runError }, { data: records, error: changesError }] = await Promise.all([
+  const [{ data: runs, error: runError }, { data: lastVerified, error: verifiedError }, { data: records, error: changesError }] = await Promise.all([
     supabase.from('btv_import_runs').select('started_at,completed_at,status,season_year,source_fixture_count,existing_count,inserted_count,rescheduled_count,news_count,conflicts_count,error_message')
       .order('started_at', { ascending: false }).limit(8),
+    supabase.from('btv_import_runs')
+      .select('completed_at,started_at,source_fixture_count').eq('status','success')
+      .order('completed_at',{ascending:false}).limit(1),
     supabase.from('btv_schedule_changes').select('detected_at,status,reason,old_starts_at,new_starts_at,match_id')
       .order('detected_at', { ascending: false }).limit(30),
   ]);
-  if (runError || changesError) {
+  if (runError || verifiedError || changesError) {
     status.innerHTML = '<p class="muted">Die BTV-Protokolle können momentan nicht geladen werden.</p>';
     changes.innerHTML = '';
     return;
   }
   const latest = runs?.[0];
+  const lastGood = lastVerified?.[0];
+  const lastGoodLabel = lastGood ? formatDateTime(lastGood.completed_at || lastGood.started_at) : 'Noch kein erfolgreicher Abruf';
   if (!latest) {
     status.innerHTML = '<p class="muted">Noch kein automatischer Schreibabgleich durchgeführt. Die sechs-Stunden-Prüfung ist vorbereitet, aber noch nicht aktiviert. Der erste bestätigte Abruf erstellt nur die Vergleichsbasis.</p>';
   } else {
     status.innerHTML = `<div class="phase8-btv-last">
       <strong>Letzter Lauf: ${escapeHtml(formatDateTime(latest.started_at))}</strong>
-      <p>Status: ${escapeHtml(latest.status)} · Saison ${latest.season_year} · ${latest.source_fixture_count} BTV-Begegnungen</p>
+      <p>Status: ${latest.status === 'blocked' ? 'BTV-Quelle blockiert' : escapeHtml(latest.status)} · Saison ${latest.season_year} · ${latest.source_fixture_count} beim letzten Versuch gelesene BTV-Begegnungen</p>
+      <p>Letzter erfolgreicher BTV-Abgleich: <strong>${escapeHtml(lastGoodLabel)}</strong></p>
+      ${latest.status === 'blocked' ? '<p role="alert">BTV hat den Abruf mit HTTP 403/429 abgewiesen. Vorhandene Begegnungen und Ergebnisse wurden nicht verändert.</p>' : ''}
       <p>Neue Spiele: ${latest.inserted_count} · Erkannte Verschiebungen: ${latest.rescheduled_count} · Veröffentlichte News: ${latest.news_count} · Konflikte: ${latest.conflicts_count}</p>
       ${latest.error_message ? `<p class="muted">Hinweis: ${escapeHtml(latest.error_message)}</p>` : ''}
       </div>`;
