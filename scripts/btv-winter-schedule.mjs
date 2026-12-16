@@ -8,6 +8,18 @@ import {createHash} from 'node:crypto';
 
 export const WINTER_CODE='winter-2026-2027';
 export const WINTER_YEAR=2027; // Ending year, not Summer 2027.
+export const WINTER_SOURCE_URL='https://www.btv.de/de/mein-verein/vereinsseite/tsv-feldkirchen.html#Mannschaften';
+
+// A denied BTV request must never be treated as an empty fixture list, and
+// must never trigger retries, alternate routes or bypasses of BTV protection.
+export class BtvSourceUnavailableError extends Error {
+  constructor(group,status){
+    super(`BTV source unavailable: group ${group} HTTP ${status}; no retry or fixture changes`);
+    this.name='BtvSourceUnavailableError';
+    this.group=group;
+    this.status=status;
+  }
+}
 export const VERIFIED_GROUPS=Object.freeze([
   {slug:'herren',clubName:'TSV Feldkirchen',group:2257673,league:'Herren Südliga 2 Gr. 018'},
   {slug:'herren-ii',clubName:'TSV Feldkirchen II',group:2257681,league:'Herren Südliga 2 Gr. 020'},
@@ -94,7 +106,7 @@ export async function getWinterSchedule(){
    for(const config of VERIFIED_GROUPS){
      const url=winterGroupUrl(config.group);
      const response=await fetch(url,{headers:{Accept:'application/pdf','User-Agent':'TSV Feldkirchen tennis verified winter fixture sync'},signal:AbortSignal.timeout(23000)});
-     if([403,429].includes(response.status))throw Error('BTV rate limit for '+config.group+'; no retry');
+     if([403,429].includes(response.status))throw new BtvSourceUnavailableError(config.group,response.status);
      if(!response.ok)throw Error('Winter group HTTP '+response.status+': '+config.group);
      const bytes=Buffer.from(await response.arrayBuffer());
      if(bytes.byteLength<1000||bytes.byteLength>4000000||bytes.toString('ascii',0,4)!=='%PDF')throw Error('BTV winter PDF missing for '+config.group);
@@ -103,6 +115,6 @@ export async function getWinterSchedule(){
    }
    if(all.length!==15||new Set(all.map(f=>f.sourceKey)).size!==15)
      throw Error('Winter fixtures missing / duplicate; declining write');
-   return {fixtures:all,sourceUrl:'https://www.btv.de/de/mein-verein/vereinsseite/tsv-feldkirchen.html#Mannschaften',seasonCode:WINTER_CODE};
+   return {fixtures:all,sourceUrl:WINTER_SOURCE_URL,seasonCode:WINTER_CODE};
  }finally{rmSync(dir,{recursive:true,force:true})}
 }
