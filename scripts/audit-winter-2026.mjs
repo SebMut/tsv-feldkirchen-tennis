@@ -2,7 +2,7 @@
 // against published Supabase rows. No service key, no writes, no player data.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { getWinterSchedule, VERIFIED_GROUPS } from './btv-winter-schedule.mjs';
+import { getWinterSchedule, VERIFIED_GROUPS, BtvSourceUnavailableError } from './btv-winter-schedule.mjs';
 import { normalizedName } from './btv-schedule.mjs';
 
 const clientSource = readFileSync(new URL('../src/lib/supabase.ts', import.meta.url), 'utf8');
@@ -18,7 +18,15 @@ async function rows(table, params) {
   if(!res.ok)throw Error('Supabase public read '+table+' HTTP '+res.status+': '+(await res.text()).slice(0,200));
   return res.json();
 }
-const official = await getWinterSchedule();
+let official;
+try {
+  official=await getWinterSchedule();
+} catch(error) {
+  if(!(error instanceof BtvSourceUnavailableError))throw error;
+  console.warn('WINTER AUDIT SOURCE BLOCKED:',error.message,
+    'No audit conclusions or fixture changes can be made from an unavailable BTV source.');
+  process.exit(75);
+}
 assert.equal(official.fixtures.length,15);
 const seasons=await rows('seasons',{code:'eq.winter-2026-2027',select:'id,code'});
 assert.equal(seasons.length,1,'Winter season must be unique');
