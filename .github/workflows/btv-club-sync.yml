@@ -61,7 +61,18 @@ jobs:
       - name: Verify all 3 public winter group PDFs (read-only)
         env:
           BTV_SEASON_CODE: winter-2026-2027
-        run: node scripts/sync-btv.mjs
+        run: |
+          if node scripts/sync-btv.mjs; then
+            exit 0
+          else
+            code=$?
+          fi
+          if [ "$code" -eq 75 ]; then
+            echo "::warning title=BTV source unavailable::BTV denied the winter PDF with HTTP 403/429; no successful source verification and no fixture changes."
+            echo "BTV winter read-only check BLOCKED (403/429). Existing verified fixtures remain unchanged." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$code"
       - name: Verify current summer club schedule once configured (read-only)
         if: ${{ !cancelled() }}
         env:
@@ -90,7 +101,18 @@ jobs:
           BTV_SEASON_CODE: winter-2026-2027
           BTV_IMPORT_ENABLED: ${{ vars.BTV_IMPORT_ENABLED }}
           SUPABASE_SECRET_KEY: ${{ secrets.BTV_SUPABASE_SECRET_KEY }}
-        run: node scripts/sync-btv.mjs --apply
+        run: |
+          if node scripts/sync-btv.mjs --apply; then
+            exit 0
+          else
+            code=$?
+          fi
+          if [ "$code" -eq 75 ]; then
+            echo "::warning title=BTV source blocked::HTTP 403/429 from the official winter PDF. Status 'blocked' recorded in Supabase; fixtures/results/news unchanged. No retry."
+            echo "BTV winter sync BLOCKED (403/429): no fixture verification or data updates; last successful import remains visible in TSV admin." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$code"
       - name: Check current summer round once configured in the website admin
         # Runs even if the winter step failed; ends quietly until the club has
         # entered the BTV season ID and teams (Admin -> Saisonverwaltung).
