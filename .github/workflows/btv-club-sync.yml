@@ -54,7 +54,18 @@ jobs:
           BTV_SEASON_YEAR: ${{ inputs.season_year }}
         run: node scripts/sync-btv.mjs
       - name: Cross-check all 15 winter fixtures against the 3 official BTV PDFs (read-only)
-        run: node scripts/audit-winter-2026.mjs
+        run: |
+          if node scripts/audit-winter-2026.mjs; then
+            exit 0
+          else
+            code=$?
+          fi
+          if [ "$code" -eq 75 ]; then
+            echo "::warning title=BTV source unavailable::BTV returned HTTP 403/429. Winter audit skipped; saved fixture data was not altered."
+            echo "BTV winter audit skipped: official source denied HTTP access. This is not a successful source verification." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$code"
 
   import:
     # No write unless *all* checks hold. This job does not run on the
@@ -77,7 +88,18 @@ jobs:
           BTV_SEASON_YEAR: ${{ inputs.season_year }}
           BTV_IMPORT_ENABLED: ${{ vars.BTV_IMPORT_ENABLED }}
           SUPABASE_SECRET_KEY: ${{ secrets.BTV_SUPABASE_SECRET_KEY }}
-        run: node scripts/sync-btv.mjs --apply
+        run: |
+          if node scripts/sync-btv.mjs --apply; then
+            exit 0
+          else
+            code=$?
+          fi
+          if [ "$code" -eq 75 ]; then
+            echo "::warning title=BTV source blocked::HTTP 403/429 from official BTV PDF. Status 'blocked' recorded in Supabase; existing fixtures/results/news unchanged. No retry."
+            echo "BTV winter sync BLOCKED: official PDF unavailable (HTTP 403/429). No new fixture verification or data updates; inspect last successful import in TSV admin." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$code"
       - name: Check Winter 2026/27 groups and publish verified postponements
         env:
           BTV_SEASON_CODE: winter-2026-2027
